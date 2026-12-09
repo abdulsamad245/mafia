@@ -597,6 +597,29 @@ async function copyText(text: string): Promise<boolean> {
   return ok;
 }
 
+export function CopyCode({ value, label = "code" }: { value: string; label?: string }) {
+  const [copied, setCopied] = useState<"idle" | "done" | "failed">("idle");
+  useEffect(() => {
+    if (copied === "idle") return;
+    const timer = window.setTimeout(() => setCopied("idle"), 2000);
+    return () => window.clearTimeout(timer);
+  }, [copied]);
+
+  return (
+    <button
+      type="button"
+      className={`code-display${copied === "done" ? " copied" : ""}`}
+      onClick={async () => setCopied((await copyText(value)) ? "done" : "failed")}
+      aria-label={copied === "done" ? `${label} copied` : `Copy ${label} ${value}`}
+    >
+      <span className="code-display-value">{value}</span>
+      <span className="code-display-hint">
+        {copied === "done" ? "Copied" : copied === "failed" ? "Copy failed" : "Tap to copy"}
+      </span>
+    </button>
+  );
+}
+
 export function InviteCard({ url, code }: { url: string; code: string }) {
   const [src, setSrc] = useState("");
   const [copied, setCopied] = useState<"idle" | "done" | "failed">("idle");
@@ -627,6 +650,7 @@ export function InviteCard({ url, code }: { url: string; code: string }) {
           <span className="muted small">Preparing QR code…</span>
         )}
       </div>
+      <CopyCode value={code} label="room code" />
       <p className="invite-url">{url}</p>
       <div className={canShare ? "btn-pair" : undefined}>
         <button

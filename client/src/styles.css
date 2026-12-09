@@ -1194,16 +1194,48 @@ a {
 }
 
 .code-display {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  width: 100%;
   padding: 14px;
   border-radius: var(--r);
   background: var(--surface-2);
   border: 1px dashed var(--line-2);
+  color: var(--ink);
   text-align: center;
+  font: inherit;
+  cursor: pointer;
+  user-select: all;
+}
+
+.code-display:active {
+  background: var(--primary-soft);
+}
+
+.code-display-value {
   font-size: 26px;
   font-weight: 800;
   letter-spacing: 0.16em;
   font-variant-numeric: tabular-nums;
-  user-select: all;
+}
+
+.code-display-hint {
+  font-size: 13px;
+  font-weight: 700;
+  letter-spacing: 0;
+  color: var(--ink-3);
+}
+
+.code-display.copied {
+  border-color: var(--ok);
+  background: var(--ok-soft);
+}
+
+.code-display.copied .code-display-hint {
+  color: var(--ok);
 }
 
 /* Invite */

@@ -6,6 +6,7 @@ import {
   Avatar,
   Banner,
   ConfirmDialog,
+  CopyCode,
   Disclosure,
   Icon,
   InviteCard,
@@ -648,7 +649,7 @@ function OrganizerLobby({ state, game }: { state: GameState; game: Game }) {
       {recoveryCode && (
         <Disclosure title="Your recovery code" meta="Private">
           <p className="muted small">If this phone loses the room, enter this code on the “Get back in” screen.</p>
-          <p className="code-display">{recoveryCode}</p>
+          <CopyCode value={recoveryCode} label="recovery code" />
         </Disclosure>
       )}
 
@@ -1669,7 +1670,7 @@ function OrganizerTools({ state, game }: { state: GameState; game: Game }) {
       </Disclosure>
       <Disclosure title="Your recovery code" meta="Private">
         <p className="muted small">If this phone loses the room, enter this on the “Get back in” screen.</p>
-        {recovery ? <p className="code-display">{recovery}</p> : <p className="muted small">No code saved on this phone.</p>}
+        {recovery ? <CopyCode value={recovery} label="recovery code" /> : <p className="muted small">No code saved on this phone.</p>}
         <button type="button" className="btn btn-secondary btn-block" onClick={newRecovery}>
           {recovery ? "Replace with a new code" : "Make a recovery code"}
         </button>
@@ -1734,7 +1735,7 @@ function OrganizerTools({ state, game }: { state: GameState; game: Game }) {
           <p className="muted">
             On their phone, {reclaim.name} opens the join link, taps “I was in this game but lost access”, and enters:
           </p>
-          <p className="code-display">{reclaim.code}</p>
+          <CopyCode value={reclaim.code} label="reclaim code" />
           <p className="muted small">Works once, for 2 hours. Their card and votes are kept.</p>
         </Sheet>
       )}
