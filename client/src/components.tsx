@@ -102,6 +102,22 @@ export function Brand({ heading = false, size = 52 }: { heading?: boolean; size?
   );
 }
 
+export function Credit() {
+  return (
+    <p className="credit">
+      Made with
+      <span className="sr-only"> love </span>
+      <svg className="credit-heart" viewBox="0 0 16 16" width="11" height="11" aria-hidden="true" focusable="false">
+        <path
+          fill="currentColor"
+          d="M8 14S2 10.4 2 6.4A3.4 3.4 0 0 1 8 4.2 3.4 3.4 0 0 1 14 6.4C14 10.4 8 14 8 14Z"
+        />
+      </svg>
+      by Rayda
+    </p>
+  );
+}
+
 export function LogoMark({ size = 44 }: { size?: number }) {
   return (
     <svg width={size} height={size} viewBox="0 0 48 48" aria-hidden="true" focusable="false">

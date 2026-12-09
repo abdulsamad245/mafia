@@ -11,6 +11,7 @@ import {
   Icon,
   InviteCard,
   Brand,
+  Credit,
   matches,
   PageTop,
   ProgressBar,
@@ -272,6 +273,7 @@ export function HomePage() {
           Create a room
         </button>
       </section>
+      <Credit />
     </div>
   );
 }
