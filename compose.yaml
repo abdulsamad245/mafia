@@ -1,0 +1,21 @@
+services:
+  postgres:
+    image: postgres:16
+    environment:
+      POSTGRES_USER: mafia
+      POSTGRES_PASSWORD: mafia
+      POSTGRES_DB: mafia
+    ports:
+      - "15443:5432"
+    volumes:
+      - mafia_pg:/var/lib/postgresql/data
+      - ./docker/init.sql:/docker-entrypoint-initdb.d/init.sql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U mafia -d mafia"]
+      interval: 2s
+      timeout: 5s
+      retries: 20
+    restart: unless-stopped
+
+volumes:
+  mafia_pg:
