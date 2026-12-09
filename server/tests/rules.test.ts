@@ -16,6 +16,7 @@ import {
   playAgain,
   reclaimPlayer,
   removePlayer,
+  revealRemaining,
   revealSuspect,
   savePlayerBallot,
   saveSpokenBallot,
@@ -283,6 +284,22 @@ describe("rankings and outcomes", () => {
     expect(state.results?.tieExplanation).toMatch(/tied/);
   });
 
+  it("lets the organizer choose several people and reveal them together", async () => {
+    const { code, joins, org } = await fullRoom(4, 1, 2);
+    await pickAll(code, joins);
+    await openVoting(code, org);
+    await everyoneVotes(code, joins, joins[0].playerId);
+    await closeVoting(code, org, [joins[0].playerId, joins[1].playerId]);
+    const closed = await stateAs(code, "organizer");
+    expect(closed.results?.suspects.map((row) => row.playerId)).toEqual([joins[0].playerId, joins[1].playerId]);
+    expect(closed.results?.suspects.every((row) => !row.revealed)).toBe(true);
+    await revealRemaining(code, org);
+    const revealed = await stateAs(code, "organizer");
+    expect(revealed.results?.suspects.every((row) => row.revealed)).toBe(true);
+    const out = revealed.players.filter((player) => player.publicRole);
+    expect(out.map((player) => player.id).sort()).toEqual([joins[0].playerId, joins[1].playerId].sort());
+  });
+
   it("returns no suspects when nobody voted", async () => {
     const { code, joins, org } = await fullRoom(4, 1, 1);
     for (let i = 0; i < joins.length; i++) {
@@ -390,6 +407,27 @@ describe("rankings and outcomes", () => {
     const next = await stateAs(code, "organizer");
     expect(next.room.phase).toBe("discussion");
     expect(next.room.currentRound).toBe(2);
+  });
+
+  it("stops revealed players from voting, even if they were civilians", async () => {
+    const { code, joins, org } = await fullRoom(4, 1, 2);
+    await pickAll(code, joins);
+    const orgView = await stateAs(code, "organizer");
+    const civilian = orgView.organizer?.roster.find((row) => row.role === "civilian");
+    await openVoting(code, org);
+    await everyoneVotes(code, joins, civilian!.playerId);
+    await closeVoting(code, org);
+    await revealSuspect(code, org, civilian!.playerId);
+    await finishRound(code, org);
+    await nextRound(code, org);
+    await openVoting(code, org);
+    const out = await stateAs(code, "player", civilian!.playerId);
+    expect(out.canVote).toBe(false);
+    await expect(
+      savePlayerBallot(code, { kind: "player", roomId: "x", playerId: civilian!.playerId }, 2, [
+        { targetId: joins.find((row) => row.playerId !== civilian!.playerId)!.playerId, classification: "mafia" },
+      ])
+    ).rejects.toMatchObject({ code: "FORBIDDEN", message: "Revealed players cannot vote." });
   });
 
   it("lets the organizer end the game and pick a winner", async () => {

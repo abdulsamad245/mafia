@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useState, type FormEvent, type ReactNode } from "react";
+import { Fragment, useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { Link, Navigate, useNavigate, useParams } from "react-router-dom";
 import { api } from "./api";
 import {
@@ -10,7 +10,7 @@ import {
   Disclosure,
   Icon,
   InviteCard,
-  LogoMark,
+  Brand,
   matches,
   PageTop,
   ProgressBar,
@@ -89,6 +89,15 @@ function SettingsCard({
     mafiaCount === mafiaMax && playerCount < 24
       ? `Civilians must outnumber Mafia. Add players to allow more Mafia.`
       : undefined;
+  const auto = roundCount === 0;
+  const [savedLimit, setSavedLimit] = useState(() => (roundCount > 0 ? roundCount : 2));
+  useEffect(() => {
+    if (roundCount > 0) setSavedLimit(roundCount);
+  }, [roundCount]);
+
+  function setRounds(next: number) {
+    onChange({ playerCount, mafiaCount, roundCount: next });
+  }
 
   return (
     <section className="card">
@@ -116,20 +125,54 @@ function SettingsCard({
           hint={mafiaHint}
           onChange={(value) => onChange({ playerCount, mafiaCount: value, roundCount })}
         />
-        <Stepper
-          label="Voting rounds"
-          description={
-            roundCount === 0
-              ? "No limit — play until every Mafia is found"
-              : "Chances to catch the Mafia. Auto has no limit."
-          }
-          value={roundCount}
-          min={0}
-          max={10}
-          zeroLabel="Auto"
-          disabled={disabled}
-          onChange={(value) => onChange({ playerCount, mafiaCount, roundCount: value })}
-        />
+        <div className="setting setting-stack">
+          <div className="setting-text">
+            <span className="setting-label">Voting rounds</span>
+            <span className="setting-desc">
+              {auto
+                ? "No limit. Play until every Mafia is found."
+                : "Mafia win if anyone is still hidden after the last round."}
+            </span>
+          </div>
+          <div className="choice-seg" role="radiogroup" aria-label="Voting rounds">
+            <button
+              type="button"
+              role="radio"
+              aria-checked={auto}
+              disabled={disabled}
+              onClick={() => {
+                if (!auto) setRounds(0);
+              }}
+            >
+              Auto
+            </button>
+            <button
+              type="button"
+              role="radio"
+              aria-checked={!auto}
+              disabled={disabled}
+              onClick={() => {
+                if (auto) setRounds(savedLimit);
+              }}
+            >
+              Limit
+            </button>
+          </div>
+        </div>
+        {!auto && (
+          <Stepper
+            label="Round limit"
+            description="Chances to catch the Mafia"
+            value={roundCount}
+            min={1}
+            max={10}
+            disabled={disabled}
+            onChange={(value) => {
+              setSavedLimit(value);
+              setRounds(value);
+            }}
+          />
+        )}
       </div>
     </section>
   );
@@ -141,7 +184,10 @@ function RulesDisclosure() {
       <ol className="rules">
         <li>Everyone picks a numbered card. It secretly shows Mafia or Civilian.</li>
         <li>The group discusses aloud, then each player names one person they think is Mafia.</li>
-        <li>Whoever gets the most votes is revealed. If two or more tie, they can speak, then the organizer picks.</li>
+        <li>
+          Whoever gets the most votes is revealed and is out. They don’t vote again. If two or more tie, they can speak,
+          then the organizer picks. The organizer can also reveal more than one person in the same round.
+        </li>
         <li>
           <b>Civilians win</b> when every Mafia card is revealed. With a round limit, <b>Mafia win</b> if anyone is still
           hidden after the last round. Auto keeps going until every Mafia is found.
@@ -173,10 +219,7 @@ export function HomePage() {
   return (
     <div className="app">
       <section className="intro">
-        <div className="brand">
-          <LogoMark size={52} />
-          <h1>Mafia</h1>
-        </div>
+        <Brand heading />
         <p className="muted">Secret cards on your phone. Talking and voting at the table.</p>
       </section>
 
@@ -235,7 +278,7 @@ export function HomePage() {
 
 export function CreatePage() {
   const navigate = useNavigate();
-  const [settings, setSettings] = useState({ playerCount: 8, mafiaCount: 2, roundCount: 2 });
+  const [settings, setSettings] = useState({ playerCount: 8, mafiaCount: 2, roundCount: 0 });
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
@@ -505,6 +548,9 @@ export function RoomPage() {
   if (!game.state) {
     return (
       <div className="app">
+        <div className="page-top">
+          <Brand />
+        </div>
         <div className="loading" role="status">
           <span className="spinner" aria-hidden="true" />
           <p className="muted">Connecting to room {roomCode}…</p>
@@ -628,6 +674,7 @@ function OrganizerLobby({ state, game }: { state: GameState; game: Game }) {
                     })
                   }
                 >
+                  <Icon name="close" size={16} />
                   Remove
                 </button>
               </li>
@@ -789,7 +836,7 @@ function statusBadge(player: PublicPlayer, secret: Role | undefined, picking?: b
   if (player.publicRole === "civilian" || player.status === "confirmed") return <span className="badge civilian">Civilian</span>;
   if (secret) return <SecretRoleBadge role={secret} />;
   if (picking) return <span className={`badge ${player.hasPicked ? "ok" : "neutral"}`}>{player.hasPicked ? "Has a card" : "Picking…"}</span>;
-  return <span className="badge neutral">Hidden</span>;
+  return null;
 }
 
 function GroupCard({ state, title = "The group", picking }: { state: GameState; title?: string; picking?: boolean }) {
@@ -896,7 +943,6 @@ function PlayerPicker({
   secrets,
   showRoles,
   onChange,
-  variant = "sheet",
 }: {
   label: string;
   value: string;
@@ -904,65 +950,30 @@ function PlayerPicker({
   secrets: Map<string, Role>;
   showRoles: boolean;
   onChange: (id: string) => void;
-  variant?: "sheet" | "inline";
 }) {
-  const [open, setOpen] = useState(false);
-  const selected = people.find((person) => person.id === value);
-
-  const options = (
-    <ul className="picker-list">
-      {people.map((person) => (
-        <li key={person.id}>
-          <button
-            type="button"
-            className={`picker-option${person.id === value ? " selected" : ""}`}
-            aria-pressed={person.id === value}
-            onClick={() => {
-              onChange(person.id);
-              setOpen(false);
-            }}
-          >
-            <Avatar name={person.displayName} />
-            <span className="name-line">
-              <span className="name">{person.displayName}</span>
-              {showRoles && secrets.get(person.id) && <SecretRoleBadge role={secrets.get(person.id)!} />}
-            </span>
-            {person.id === value && <Icon name="check" size={20} />}
-          </button>
-        </li>
-      ))}
-    </ul>
-  );
-
-  if (variant === "inline") {
-    return (
-      <div className="stack">
-        <p className="field-label">{label}</p>
-        {options}
-      </div>
-    );
-  }
-
   return (
-    <>
+    <div className="stack">
       <p className="field-label">{label}</p>
-      <button type="button" className="picker-trigger" onClick={() => setOpen(true)}>
-        {selected ? (
-          <>
-            <Avatar name={selected.displayName} />
-            <span className="name">{selected.displayName}</span>
-          </>
-        ) : (
-          <span className="picker-placeholder">Choose a player</span>
-        )}
-        <Icon name="chevron" size={20} />
-      </button>
-      {open && (
-        <Sheet title={label} onClose={() => setOpen(false)}>
-          {options}
-        </Sheet>
-      )}
-    </>
+      <ul className="picker-list">
+        {people.map((person) => (
+          <li key={person.id}>
+            <button
+              type="button"
+              className={`picker-option${person.id === value ? " selected" : ""}`}
+              aria-pressed={person.id === value}
+              onClick={() => onChange(person.id)}
+            >
+              <Avatar name={person.displayName} />
+              <span className="name-line">
+                <span className="name">{person.displayName}</span>
+                {showRoles && secrets.get(person.id) && <SecretRoleBadge role={secrets.get(person.id)!} />}
+              </span>
+              {person.id === value && <Icon name="check" size={20} />}
+            </button>
+          </li>
+        ))}
+      </ul>
+    </div>
   );
 }
 
@@ -973,11 +984,11 @@ function PlayerVoting({ state, game }: { state: GameState; game: Game }) {
     return (
       <>
         <section className="card status-card">
-          <span className="status-icon mafia">
+          <span className="status-icon warn">
             <Icon name="lock" size={28} />
           </span>
-          <h2>You sit out this vote</h2>
-          <p className="muted">Caught Mafia don’t vote. You can still listen and watch the reveals.</p>
+          <h2>You’re out</h2>
+          <p className="muted">Revealed players don’t vote. You can still listen and watch the table.</p>
         </section>
         <GroupCard state={state} />
       </>
@@ -1067,7 +1078,6 @@ function BallotForm({
         secrets={secrets}
         showRoles={showRoles}
         onChange={setTargetId}
-        variant={mode === "sheet" ? "inline" : "sheet"}
       />
     </>
   );
@@ -1124,10 +1134,11 @@ function OrganizerVoting({ state, game }: { state: GameState; game: Game }) {
   const [speakerId, setSpeakerId] = useState<string | null>(null);
   const [inspectId, setInspectId] = useState<string | null>(null);
   const [confirm, setConfirm] = useState<Confirm | null>(null);
-  const [pickId, setPickId] = useState("");
+  const [pickedIds, setPickedIds] = useState<string[]>([]);
+  const seededLeader = useRef("");
   const code = state.room.code;
   const voted = new Set(state.organizer?.votedIds ?? []);
-  const voters = state.players.filter((player) => player.status !== "caught");
+  const voters = state.players.filter((player) => player.status !== "caught" && player.status !== "confirmed");
   const doneCount = voters.filter((player) => voted.has(player.id)).length;
   const waiting = voters.length - doneCount;
   const shown = voters
@@ -1143,24 +1154,45 @@ function OrganizerVoting({ state, game }: { state: GameState; game: Game }) {
   const leaders = tally.filter((row) => row.votes === maxVotes && maxVotes > 0);
   const tied = leaders.length > 1;
   const leader = leaders.length === 1 ? leaders[0] : null;
-  const pick = tied && leaders.some((row) => row.playerId === pickId) ? pickId : "";
-  const picked = leaders.find((row) => row.playerId === pick);
   const waitingNote = waiting > 0 ? `${plural(waiting, "player")} haven’t voted and won’t be counted. ` : "";
+
+  useEffect(() => {
+    if (tied) {
+      seededLeader.current = "";
+      return;
+    }
+    if (leader && seededLeader.current !== leader.playerId) {
+      const previous = seededLeader.current;
+      seededLeader.current = leader.playerId;
+      setPickedIds((ids) => {
+        const next = ids.filter((id) => id !== previous);
+        return next.includes(leader.playerId) ? next : [leader.playerId, ...next];
+      });
+    }
+  }, [leader, tied]);
+
+  function togglePick(playerId: string) {
+    setPickedIds((ids) => (ids.includes(playerId) ? ids.filter((id) => id !== playerId) : [...ids, playerId]));
+  }
+
+  const selectedPeople = tally.filter((row) => pickedIds.includes(row.playerId));
+  const selectedNames = selectedPeople.map((row) => row.displayName);
+  const closingNames = selectedNames.length > 0 ? selectedNames : leader ? [leader.displayName] : [];
 
   return (
     <>
       <Intro title={`Round ${state.room.currentRound}: voting`}>
         {tied
-          ? "There’s a tie for the lead. Let those people speak, then tap who you want to reveal."
+          ? "There’s a tie for the lead. Let those people speak, then tap everyone you want to reveal."
           : leader
-            ? `${leader.displayName} is ahead. If it stays that way, you reveal their card — no defending.`
-            : "Watch the count as votes come in. A tie is the only time someone defends."}
+            ? `${leader.displayName} is ahead. Add anyone else you want revealed in this round.`
+            : "Watch the count as votes come in. Tap names if you want to reveal more than one person."}
       </Intro>
       {tied && (
         <section className="card callout tie">
           <p className="eyebrow">Tied at {plural(maxVotes, "vote")}</p>
           <h2>{joinNames(leaders.map((row) => row.displayName))}</h2>
-          <p className="muted">Let them defend themselves aloud. Then tap the name you want to reveal.</p>
+          <p className="muted">Let them defend themselves aloud. Then tap everyone you want to reveal.</p>
         </section>
       )}
       {leader && (
@@ -1170,7 +1202,7 @@ function OrganizerVoting({ state, game }: { state: GameState; game: Game }) {
             {leader.displayName}
             <span className="callout-score">{plural(leader.votes, "vote")}</span>
           </h2>
-          <p className="muted">No tie, so nobody defends. Close voting when you’re ready to reveal this card.</p>
+          <p className="muted">No tie, so nobody defends. You can still tap more names to reveal them together.</p>
         </section>
       )}
       <section className="card">
@@ -1188,8 +1220,7 @@ function OrganizerVoting({ state, game }: { state: GameState; game: Game }) {
           <ol className="tally">
             {tally.map((row, index) => {
               const inLead = leaders.some((leaderRow) => leaderRow.playerId === row.playerId);
-              const chosen = pick === row.playerId;
-              const selectable = tied && inLead;
+              const chosen = pickedIds.includes(row.playerId);
               return (
                 <li
                   className={`tally-row${inLead && tied ? " tied" : ""}${inLead && !tied ? " lead" : ""}${chosen ? " picked" : ""}`}
@@ -1209,17 +1240,13 @@ function OrganizerVoting({ state, game }: { state: GameState; game: Game }) {
                     <span className="list-sub">{plural(row.votes, "vote")}</span>
                   </div>
                   <span className="tally-count">{row.votes}</span>
-                  {selectable ? (
-                    <button
-                      type="button"
-                      className={`btn btn-sm ${chosen ? "btn-primary" : "btn-soft"}`}
-                      onClick={() => setPickId(row.playerId)}
-                    >
-                      {chosen ? "Chosen" : "Choose"}
-                    </button>
-                  ) : inLead ? (
-                    <span className="badge mafia">Ahead</span>
-                  ) : null}
+                  <button
+                    type="button"
+                    className={`btn btn-sm ${chosen ? "btn-primary" : "btn-soft"}`}
+                    onClick={() => togglePick(row.playerId)}
+                  >
+                    {chosen ? "Chosen" : "Choose"}
+                  </button>
                 </li>
               );
             })}
@@ -1250,6 +1277,7 @@ function OrganizerVoting({ state, game }: { state: GameState; game: Game }) {
                 </span>
                 {ballot && (
                   <button type="button" className="btn btn-quiet btn-sm" onClick={() => setInspectId(player.id)}>
+                    <Icon name="eye" size={16} />
                     View
                   </button>
                 )}
@@ -1272,31 +1300,33 @@ function OrganizerVoting({ state, game }: { state: GameState; game: Game }) {
         <button
           type="button"
           className="btn btn-primary btn-block btn-lg"
-          disabled={game.busy || (tied && !pick)}
+          disabled={game.busy || (tied && selectedNames.length === 0)}
           onClick={() =>
             setConfirm({
-              title: leader
-                ? `Reveal ${leader.displayName}?`
-                : picked
-                  ? `Reveal ${picked.displayName}?`
-                  : "Close without a reveal?",
-              body: leader
-                ? `${waitingNote}${leader.displayName} has the most votes. Ballots lock and you reveal their card next.`
-                : picked
-                  ? `${waitingNote}${joinNames(leaders.map((row) => row.displayName))} are tied. You’ll reveal ${picked.displayName}.`
-                  : `${waitingNote}Nobody has a vote, so no card is revealed this round.`,
-              confirmLabel: leader || picked ? "Close and reveal" : "Close voting",
-              danger: !leader && !picked,
-              run: () => void game.run(() => api.closeVoting(code, pick || undefined)),
+              title:
+                closingNames.length > 1
+                  ? `Reveal ${closingNames.length} people?`
+                  : closingNames.length === 1
+                    ? `Reveal ${closingNames[0]}?`
+                    : "Close without a reveal?",
+              body:
+                closingNames.length > 1
+                  ? `${waitingNote}${joinNames(closingNames)} will be revealed next.`
+                  : closingNames.length === 1
+                    ? `${waitingNote}${closingNames[0]} will be revealed next.`
+                    : `${waitingNote}Nobody has a vote, so no card is revealed this round.`,
+              confirmLabel: closingNames.length > 0 ? "Close and reveal" : "Close voting",
+              danger: closingNames.length === 0,
+              run: () => void game.run(() => api.closeVoting(code, pickedIds)),
             })
           }
         >
-          {tied && !pick
+          {tied && selectedNames.length === 0
             ? "Pick who to reveal"
-            : leader
-              ? `Reveal ${leader.displayName}`
-              : picked
-                ? `Reveal ${picked.displayName}`
+            : closingNames.length > 1
+              ? `Reveal ${closingNames.length} people`
+              : closingNames.length === 1
+                ? `Reveal ${closingNames[0]}`
                 : "Close without a reveal"}
         </button>
         <div className="btn-pair">
@@ -1433,7 +1463,8 @@ function Results({ state, game }: { state: GameState; game: Game }) {
   const [confirm, setConfirm] = useState<Confirm | null>(null);
   const isOrganizer = state.you.kind === "organizer";
   const { phase, currentRound, roundCount, mafiaCount, code } = state.room;
-  const pending = state.results?.suspects.filter((row) => !row.revealed) ?? [];
+  const suspects = state.results?.suspects ?? [];
+  const pending = suspects.filter((row) => !row.revealed);
   const canFinish = phase === "defence" && (state.results?.noSuspects || pending.length === 0);
   const caught = state.reveals.filter((row) => row.role === "mafia").length;
   const stillHidden = mafiaCount - caught;
@@ -1456,11 +1487,23 @@ function Results({ state, game }: { state: GameState; game: Game }) {
         <Intro title="Reveal">
           {isOrganizer
             ? state.results?.tieExplanation
-              ? `${state.results.tieExplanation} Reveal their card when you’re ready.`
-              : "This person had the most votes. Reveal their card when you’re ready."
+              ? `${state.results.tieExplanation}${
+                  pending.length > 0
+                    ? ` Reveal ${suspects.length > 1 ? "their cards" : "their card"} when you’re ready.`
+                    : ""
+                }`
+              : suspects.length > 1
+                ? `${joinNames(suspects.map((row) => row.displayName))} were chosen.${
+                    pending.length > 0 ? " Reveal their cards when you’re ready." : ""
+                  }`
+                : pending.length > 0
+                  ? "This person had the most votes. Reveal their card when you’re ready."
+                  : "This person had the most votes."
             : state.results?.tieExplanation
               ? state.results.tieExplanation
-              : "This person had the most votes. The organizer will reveal their card."}
+              : suspects.length > 1
+                ? `${joinNames(suspects.map((row) => row.displayName))} were chosen. The organizer will reveal their cards.`
+                : "This person had the most votes. The organizer will reveal their card."}
         </Intro>
       ) : (
         <section className="card status-card">
@@ -1508,9 +1551,29 @@ function Results({ state, game }: { state: GameState; game: Game }) {
               Finish round {currentRound}
             </button>
           ) : (
-            <p className="action-status">
-              Reveal {plural(pending.length, "more suspect")} to finish the round.
-            </p>
+            <>
+              {pending.length > 1 && (
+                <button
+                  type="button"
+                  className="btn btn-primary btn-block btn-lg"
+                  disabled={game.busy}
+                  onClick={() =>
+                    setConfirm({
+                      title: `Reveal ${pending.length} people?`,
+                      body: `${joinNames(pending.map((row) => row.displayName))} will be shown at once. This can’t be undone.`,
+                      confirmLabel: "Reveal all",
+                      danger: true,
+                      run: () => void game.run(() => api.revealAll(code)),
+                    })
+                  }
+                >
+                  Reveal all
+                </button>
+              )}
+              <p className="action-status">
+                Reveal {plural(pending.length, "more suspect")} to finish the round.
+              </p>
+            </>
           )}
         </ActionBar>
       )}
@@ -1606,12 +1669,12 @@ function Ended({ state, game }: { state: GameState; game: Game }) {
   );
 }
 
-const STATUS_TEXT: Record<PlayerStatus, string> = {
-  joined: "No card yet",
-  picked: "Hidden",
-  caught: "Caught",
-  confirmed: "Revealed",
-};
+function rosterLine(cardNumber: number | null, status: PlayerStatus) {
+  if (cardNumber == null) return "No card yet";
+  if (status === "caught") return `Card ${cardNumber} · Caught`;
+  if (status === "confirmed") return `Card ${cardNumber} · Revealed`;
+  return `Card ${cardNumber}`;
+}
 
 function OrganizerTools({ state, game }: { state: GameState; game: Game }) {
   const code = state.room.code;
@@ -1655,12 +1718,11 @@ function OrganizerTools({ state, game }: { state: GameState; game: Game }) {
             <li className="list-row" key={row.playerId}>
               <span className="list-main">
                 <span className="name">{row.displayName}</span>
-                <span className="list-sub">
-                  {row.cardNumber != null ? `Card ${row.cardNumber} · ${STATUS_TEXT[row.status]}` : "No card yet"}
-                </span>
+                <span className="list-sub">{rosterLine(row.cardNumber, row.status)}</span>
               </span>
               {row.role && <RoleBadge role={row.role} />}
               <button type="button" className="btn btn-quiet btn-sm" onClick={() => makeReclaim(row.playerId, row.displayName)}>
+                <Icon name="key" size={16} />
                 Recover
               </button>
             </li>

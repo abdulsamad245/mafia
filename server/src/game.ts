@@ -109,7 +109,7 @@ function hiddenStatus(status: PlayerRow["status"]): boolean {
 }
 
 function canVote(player: PlayerRow): boolean {
-  return player.status !== "caught";
+  return hiddenStatus(player.status);
 }
 
 function eligibleSuspect(player: PlayerRow): boolean {
@@ -325,7 +325,7 @@ function validateBallotChoices(
   players: PlayerRow[],
   choices: ChoiceInput[]
 ): void {
-  if (!canVote(voter)) throw forbidden("Caught Mafia players cannot vote.");
+  if (!canVote(voter)) throw forbidden("Revealed players cannot vote.");
   const wanted = new Set(
     players.filter((player) => player.id !== voter.id && eligibleSuspect(player)).map((player) => player.id)
   );
@@ -420,7 +420,17 @@ export async function saveSpokenBallot(
   });
 }
 
-export async function closeVoting(code: string, actor: Actor, pickId?: string | null): Promise<void> {
+function pickList(pick?: string | string[] | null): string[] {
+  if (Array.isArray(pick)) return [...new Set(pick.map(String).filter(Boolean))];
+  if (typeof pick === "string" && pick) return [pick];
+  return [];
+}
+
+export async function closeVoting(
+  code: string,
+  actor: Actor,
+  pick?: string | string[] | null
+): Promise<void> {
   requireOrganizer(actor);
   await withTransaction(async (client) => {
     const room = await lockRoom(client, code);
@@ -428,19 +438,13 @@ export async function closeVoting(code: string, actor: Actor, pickId?: string | 
     const players = await loadPlayers(client, room.id);
     const { ballots, choices } = await loadBallots(client, room.id, room.current_round);
     const leaders = leadingGroup(buildTally(players, ballots, choices));
-    let selected: string[] = [];
-    if (leaders.length === 1) {
+    const eligible = new Set(players.filter(eligibleSuspect).map((player) => player.id));
+    let selected = pickList(pick).filter((id) => eligible.has(id));
+    if (selected.length === 0 && leaders.length === 1) {
       selected = [leaders[0].playerId];
-    } else if (leaders.length > 1) {
-      const pick = pickId ? String(pickId) : "";
-      if (!leaders.some((row) => row.playerId === pick)) {
-        const names = joinNames(leaders.map((row) => row.displayName));
-        throw conflict(
-          `${names} are tied at ${leaders[0].votes}. Choose who to reveal.`,
-          "TIE"
-        );
-      }
-      selected = [pick];
+    } else if (selected.length === 0 && leaders.length > 1) {
+      const names = joinNames(leaders.map((row) => row.displayName));
+      throw conflict(`${names} are tied at ${leaders[0].votes}. Choose who to reveal.`, "TIE");
     }
     await client.query("DELETE FROM round_suspects WHERE room_id = $1 AND round = $2", [
       room.id,
@@ -494,6 +498,31 @@ export async function resetBallots(code: string, actor: Actor): Promise<void> {
   });
 }
 
+async function applyReveal(
+  client: Client,
+  room: RoomRow,
+  playerId: string,
+  players: PlayerRow[],
+  cards: CardRow[],
+  ranking: NonNullable<ReturnType<typeof computeResults>>,
+  reveals: RevealRow[]
+): Promise<void> {
+  const suspect = ranking.suspects.find((row) => row.playerId === playerId);
+  if (!suspect) throw badRequest("That player is not a suspect this round.");
+  if (suspect.revealed) throw conflict("That role is already public.", "ALREADY_REVEALED");
+  const card = cards.find((row) => row.claimant_id === playerId);
+  const player = players.find((row) => row.id === playerId);
+  if (!card || !player) throw notFound("Player not found.");
+  const order = (reveals.filter((row) => row.round === room.current_round).pop()?.reveal_order ?? 0) + 1;
+  await client.query(
+    `INSERT INTO reveals (room_id, round, player_id, role, reveal_order)
+     VALUES ($1,$2,$3,$4,$5)`,
+    [room.id, room.current_round, playerId, card.role, order]
+  );
+  const nextStatus = card.role === "mafia" ? "caught" : "confirmed";
+  await client.query("UPDATE players SET status = $2 WHERE id = $1", [playerId, nextStatus]);
+}
+
 export async function revealSuspect(code: string, actor: Actor, playerId: string): Promise<void> {
   requireOrganizer(actor);
   await withTransaction(async (client) => {
@@ -508,21 +537,32 @@ export async function revealSuspect(code: string, actor: Actor, playerId: string
     if (!ranking || ranking.noSuspects) {
       throw conflict("There are no suspects to reveal this round.", "NO_SUSPECTS");
     }
-    const suspect = ranking.suspects.find((row) => row.playerId === playerId);
-    if (!suspect) throw badRequest("That player is not a suspect this round.");
-    if (suspect.revealed) throw conflict("That role is already public.", "ALREADY_REVEALED");
-    const card = cards.find((row) => row.claimant_id === playerId);
-    const player = players.find((row) => row.id === playerId);
-    if (!card || !player) throw notFound("Player not found.");
-    const order =
-      (reveals.filter((row) => row.round === room.current_round).pop()?.reveal_order ?? 0) + 1;
-    await client.query(
-      `INSERT INTO reveals (room_id, round, player_id, role, reveal_order)
-       VALUES ($1,$2,$3,$4,$5)`,
-      [room.id, room.current_round, playerId, card.role, order]
-    );
-    const nextStatus = card.role === "mafia" ? "caught" : "confirmed";
-    await client.query("UPDATE players SET status = $2 WHERE id = $1", [playerId, nextStatus]);
+    await applyReveal(client, room, playerId, players, cards, ranking, reveals);
+    await touchRoom(client, room.id);
+  });
+}
+
+export async function revealRemaining(code: string, actor: Actor): Promise<void> {
+  requireOrganizer(actor);
+  await withTransaction(async (client) => {
+    const room = await lockRoom(client, code);
+    requirePhase(room, ["defence"]);
+    const players = await loadPlayers(client, room.id);
+    const cards = await loadCards(client, room.id);
+    const { ballots, choices } = await loadBallots(client, room.id, room.current_round);
+    const selected = await loadRoundSuspects(client, room.id, room.current_round);
+    let reveals = await loadReveals(client, room.id);
+    let ranking = computeResults(room, players, cards, ballots, choices, reveals, selected);
+    if (!ranking || ranking.noSuspects) {
+      throw conflict("There are no suspects to reveal this round.", "NO_SUSPECTS");
+    }
+    const pendingIds = ranking.suspects.filter((row) => !row.revealed).map((row) => row.playerId);
+    if (pendingIds.length === 0) throw conflict("Every scheduled card is already public.", "ALREADY_REVEALED");
+    for (const playerId of pendingIds) {
+      await applyReveal(client, room, playerId, players, cards, ranking, reveals);
+      reveals = await loadReveals(client, room.id);
+      ranking = computeResults(room, players, cards, ballots, choices, reveals, selected)!;
+    }
     await touchRoom(client, room.id);
   });
 }
@@ -774,12 +814,14 @@ function computeResults(
   const tiedNames = players
     .filter((player) => (votes.get(player.id) ?? 0) === maxVotes && maxVotes > 0)
     .map((player) => player.display_name);
-  const chosenName = ordered[0]
-    ? players.find((player) => player.id === ordered[0].player_id)?.display_name
-    : undefined;
+  const chosenNames = ordered
+    .map((row) => players.find((player) => player.id === row.player_id)?.display_name)
+    .filter((name): name is string => Boolean(name));
   const tieExplanation =
-    tiedNames.length > 1 && ordered.length === 1 && chosenName
-      ? `${joinNames(tiedNames)} were tied at ${maxVotes}. ${chosenName} was chosen.`
+    tiedNames.length > 1 && chosenNames.length > 0
+      ? chosenNames.length === 1
+        ? `${joinNames(tiedNames)} were tied at ${maxVotes}. ${chosenNames[0]} was chosen.`
+        : `${joinNames(tiedNames)} were tied at ${maxVotes}. ${joinNames(chosenNames)} were chosen.`
       : null;
   return {
     noSuspects: ordered.length === 0,

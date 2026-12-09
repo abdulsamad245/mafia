@@ -23,6 +23,7 @@ import {
   removePlayer,
   resetBallots,
   resolveActor,
+  revealRemaining,
   revealSuspect,
   savePlayerBallot,
   saveSpokenBallot,
@@ -180,13 +181,12 @@ export function createApp() {
   app.post("/api/rooms/:code/voting/close", noStore, async (req, res, next) => {
     try {
       const actor = await actorFor(req);
-      const pickId =
-        typeof req.body?.pickId === "string" && req.body.pickId
-          ? req.body.pickId
-          : Array.isArray(req.body?.suspectIds)
-            ? req.body.suspectIds[0]
-            : undefined;
-      await closeVoting(req.params.code, actor, pickId);
+      const suspectIds = Array.isArray(req.body?.suspectIds)
+        ? req.body.suspectIds.map(String)
+        : typeof req.body?.pickId === "string" && req.body.pickId
+          ? [req.body.pickId]
+          : [];
+      await closeVoting(req.params.code, actor, suspectIds);
       res.json(await getState(req.params.code, actor));
     } catch (error) {
       next(error);
@@ -229,6 +229,16 @@ export function createApp() {
       const actor = await actorFor(req);
       const choices = choicesFromBody(req.body);
       await saveSpokenBallot(req.params.code, actor, req.params.playerId, Number(req.body?.round), choices);
+      res.json(await getState(req.params.code, actor));
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  app.post("/api/rooms/:code/reveal-all", noStore, async (req, res, next) => {
+    try {
+      const actor = await actorFor(req);
+      await revealRemaining(req.params.code, actor);
       res.json(await getState(req.params.code, actor));
     } catch (error) {
       next(error);

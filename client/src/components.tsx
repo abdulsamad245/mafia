@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useId, useRef, useState, type ReactNode } from "react";
+import { createPortal } from "react-dom";
 import { Link } from "react-router-dom";
 import QRCode from "qrcode";
 import type { GameState, Role } from "./types";
@@ -10,6 +11,8 @@ type IconName =
   | "copy"
   | "share"
   | "lock"
+  | "key"
+  | "leave"
   | "chevron"
   | "back"
   | "info"
@@ -46,6 +49,19 @@ const ICONS: Record<IconName, ReactNode> = {
       <path d="M8 11V8a4 4 0 0 1 8 0v3" />
     </>
   ),
+  key: (
+    <>
+      <circle cx="8" cy="15" r="3.5" />
+      <path d="M11 15h10v3M18 15v3" />
+    </>
+  ),
+  leave: (
+    <>
+      <path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4" />
+      <path d="m16 17 5-5-5-5" />
+      <path d="M21 12H9" />
+    </>
+  ),
   chevron: <path d="m6 9 6 6 6-6" />,
   chevronUp: <path d="m6 15 6-6 6 6" />,
   back: <path d="m15 18-6-6 6-6" />,
@@ -76,6 +92,15 @@ const ICONS: Record<IconName, ReactNode> = {
     </>
   ),
 };
+
+export function Brand({ heading = false, size = 52 }: { heading?: boolean; size?: number }) {
+  return (
+    <div className="brand">
+      <LogoMark size={size} />
+      {heading ? <h1>Mafia</h1> : <span className="brand-name">Mafia</span>}
+    </div>
+  );
+}
 
 export function LogoMark({ size = 44 }: { size?: number }) {
   return (
@@ -144,18 +169,21 @@ function phaseTitle(state: GameState, index: number): string {
 export function RoomHeader({ state, onLeave }: { state: GameState; onLeave: () => void }) {
   const index = phaseIndex(state);
   const title = phaseTitle(state, index);
-  const who = state.you.kind === "organizer" ? "Organizer" : state.you.displayName;
+  const who =
+    state.you.kind === "organizer" ? "Hi, organizer" : `Hi, ${state.you.displayName ?? "player"}`;
   const showRound = state.room.currentRound > 0 && state.room.phase !== "ended";
   return (
     <header className="top">
       <div className="top-row">
-        <div className="top-id">
-          <span className="room-chip">Room {state.room.code}</span>
-          <span className="top-who name">{who}</span>
-        </div>
+        <Brand />
         <button type="button" className="btn btn-quiet btn-sm leave-btn" onClick={onLeave}>
+          <Icon name="leave" size={18} />
           Leave
         </button>
+      </div>
+      <div className="top-id">
+        <span className="room-chip">Room {state.room.code}</span>
+        <span className="top-who">{who}</span>
       </div>
       <div className="phase">
         <div className="phase-head">
@@ -191,6 +219,7 @@ export function PageTop({ back, label = "Back" }: { back: string; label?: string
         <Icon name="back" />
         {label}
       </Link>
+      <Brand />
     </div>
   );
 }
@@ -208,7 +237,6 @@ export function Stepper({
   onChange,
   disabled,
   hint,
-  zeroLabel,
 }: {
   label: string;
   description?: string;
@@ -218,31 +246,21 @@ export function Stepper({
   onChange: (value: number) => void;
   disabled?: boolean;
   hint?: string;
-  zeroLabel?: string;
 }) {
-  function shown(n: number) {
-    return zeroLabel && n === 0 ? zeroLabel : String(n);
-  }
-  const [draft, setDraft] = useState(shown(value));
+  const [draft, setDraft] = useState(String(value));
   const hintId = useId();
   useEffect(() => {
-    setDraft(shown(value));
-  }, [value, zeroLabel]);
+    setDraft(String(value));
+  }, [value]);
 
   function commit(raw: string) {
-    const trimmed = raw.trim();
-    if (zeroLabel && trimmed.toLowerCase() === zeroLabel.toLowerCase()) {
-      setDraft(zeroLabel);
-      if (value !== 0) onChange(0);
-      return;
-    }
-    const parsed = Number.parseInt(trimmed, 10);
+    const parsed = Number.parseInt(raw.trim(), 10);
     if (!Number.isFinite(parsed)) {
-      setDraft(shown(value));
+      setDraft(String(value));
       return;
     }
     const next = Math.min(max, Math.max(min, parsed));
-    setDraft(shown(next));
+    setDraft(String(next));
     if (next !== value) onChange(next);
   }
 
@@ -253,7 +271,7 @@ export function Stepper({
         <span className="setting-label">{label}</span>
         {description && <span className="setting-desc">{description}</span>}
       </div>
-      <div className={`stepper${zeroLabel ? " wide" : ""}`}>
+      <div className="stepper">
         <button
           type="button"
           aria-label={`Decrease ${label}`}
@@ -264,21 +282,16 @@ export function Stepper({
           −
         </button>
         <input
-          className={`stepper-value${zeroLabel && value === 0 ? " is-label" : ""}`}
-          inputMode={zeroLabel ? "text" : "numeric"}
-          pattern={zeroLabel ? undefined : "[0-9]*"}
+          className="stepper-value"
+          inputMode="numeric"
+          pattern="[0-9]*"
           enterKeyHint="done"
           aria-label={label}
           aria-describedby={describedBy}
           value={draft}
           disabled={disabled}
           onChange={(event) => {
-            const next = event.target.value;
-            if (zeroLabel && /[a-zA-Z]/.test(next)) {
-              setDraft(next.slice(0, zeroLabel.length));
-              return;
-            }
-            setDraft(next.replace(/\D/g, "").slice(0, 2));
+            setDraft(event.target.value.replace(/\D/g, "").slice(0, 2));
           }}
           onFocus={(event) => {
             const input = event.target;
@@ -384,7 +397,7 @@ export function Sheet({
   }, [close]);
 
   const footerContent = typeof footer === "function" ? footer(close) : footer;
-  return (
+  return createPortal(
     <div
       className={`sheet-backdrop${closing ? " closing" : ""}`}
       onMouseDown={(event) => {
@@ -401,7 +414,8 @@ export function Sheet({
         <div className="sheet-body">{children}</div>
         {footerContent && <div className="sheet-foot">{footerContent}</div>}
       </div>
-    </div>
+    </div>,
+    document.body
   );
 }
 
@@ -576,25 +590,39 @@ export function RoleBadge({ role }: { role: Role }) {
   return <span className={`badge ${role}`}>{roleLabel(role)}</span>;
 }
 
-async function copyText(text: string): Promise<boolean> {
-  try {
-    if (navigator.clipboard && window.isSecureContext) {
-      await navigator.clipboard.writeText(text);
-      return true;
-    }
-  } catch {
-    // fall through to the legacy path
-  }
+function copyTextSync(text: string): boolean {
   const area = document.createElement("textarea");
   area.value = text;
   area.setAttribute("readonly", "");
-  area.style.position = "fixed";
-  area.style.opacity = "0";
+  area.style.cssText = "position:fixed;top:0;left:0;width:1px;height:1px;opacity:0";
   document.body.appendChild(area);
+  area.focus();
   area.select();
-  const ok = document.execCommand("copy");
+  area.setSelectionRange(0, text.length);
+  let ok = false;
+  try {
+    ok = document.execCommand("copy");
+  } catch {
+    ok = false;
+  }
   document.body.removeChild(area);
   return ok;
+}
+
+async function copyText(text: string): Promise<boolean> {
+  if (copyTextSync(text)) return true;
+  if (!navigator.clipboard || !window.isSecureContext) return false;
+  try {
+    await Promise.race([
+      navigator.clipboard.writeText(text),
+      new Promise<never>((_, reject) => {
+        window.setTimeout(() => reject(new Error("clipboard timeout")), 800);
+      }),
+    ]);
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 export function CopyCode({ value, label = "code" }: { value: string; label?: string }) {

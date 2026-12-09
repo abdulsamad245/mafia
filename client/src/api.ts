@@ -57,11 +57,14 @@ export const api = {
   claimCard: (code: string, number: number) =>
     request<GameState>(`/api/rooms/${code}/cards/${number}`, { method: "POST", code }),
   openVoting: (code: string) => request<GameState>(`/api/rooms/${code}/voting/open`, { method: "POST", code }),
-  closeVoting: (code: string, pickId?: string) =>
+  closeVoting: (code: string, pick?: string | string[]) =>
     request<GameState>(`/api/rooms/${code}/voting/close`, {
       method: "POST",
       code,
-      body: JSON.stringify({ pickId }),
+      body: JSON.stringify({
+        suspectIds: Array.isArray(pick) ? pick : pick ? [pick] : [],
+        pickId: Array.isArray(pick) ? pick[0] : pick,
+      }),
     }),
   cancelVoting: (code: string) => request<GameState>(`/api/rooms/${code}/voting/cancel`, { method: "POST", code }),
   resetBallots: (code: string) => request<GameState>(`/api/rooms/${code}/voting/reset`, { method: "POST", code }),
@@ -79,6 +82,7 @@ export const api = {
     }),
   reveal: (code: string, playerId: string) =>
     request<GameState>(`/api/rooms/${code}/reveal/${playerId}`, { method: "POST", code }),
+  revealAll: (code: string) => request<GameState>(`/api/rooms/${code}/reveal-all`, { method: "POST", code }),
   finishRound: (code: string) => request<GameState>(`/api/rooms/${code}/finish-round`, { method: "POST", code }),
   nextRound: (code: string) => request<GameState>(`/api/rooms/${code}/next-round`, { method: "POST", code }),
   endGame: (code: string, winner: "civilians" | "mafia") =>
